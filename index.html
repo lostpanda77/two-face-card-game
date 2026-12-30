@@ -3913,6 +3913,8 @@
   <!-- Safety Error Banner -->
   <div id="errorBanner" class="hidden"></div>
 
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script>
     (function () {
       'use strict';
@@ -3997,7 +3999,7 @@
           usernameLabel: 'Username',
           avatarLabel: 'Upload Foto Profil (PNG/JPG)',
           btnSaveProfile: 'Simpan Profil',
-          btnGoogleLogin: 'G Login Google (Demo)',
+          btnGoogleLogin: 'G Login Google',
           friendsTitle: '👥 Teman (Daftar Demo)',
           friendsDesc: 'Fitur Add Friend lintas perangkat aktif setelah terhubung ke Firebase Firestore.',
           shopHeading: '🛒 TOKO TWO FACE',
@@ -4197,7 +4199,7 @@
           usernameLabel: 'Username',
           avatarLabel: 'Upload Avatar (PNG/JPG)',
           btnSaveProfile: 'Save Profile',
-          btnGoogleLogin: 'G Google Sign-In (Demo)',
+          btnGoogleLogin: 'G Google Sign-In',
           friendsTitle: '👥 Friends (Demo List)',
           friendsDesc: 'Cross-device Add Friend unlocks once connected to Firebase Firestore.',
           shopHeading: '🛒 TWO FACE SHOP',
@@ -4828,10 +4830,134 @@
         box.classList.remove('hidden');
       }
 
-      function loginWithGoogleEmail(rawEmail, displayName) {
+      var FIREBASE_CONFIG = {
+        apiKey: 'AIzaSyAJPs51i2ZTB7spxx5uotTLjBVLkVg1nj0',
+        authDomain: 'two-face-card-game.firebaseapp.com',
+        projectId: 'two-face-card-game',
+        storageBucket: 'two-face-card-game.firebasestorage.app',
+        messagingSenderId: '95492421757',
+        appId: '1:95492421757:web:b2a2f94be062c568ca5914',
+        measurementId: 'G-2V65RLY5RL'
+      };
+      var fbAuth = null;
+      var fbGoogleProvider = null;
+      var fbAuthReady = false;
+
+      function applyFirebaseUser(fbUser, silent) {
+        if (!fbUser || !fbUser.email) return;
+        loginWithGoogleEmail(fbUser.email, fbUser.displayName || '', fbUser.photoURL || null, silent);
+      }
+
+      function initFirebaseAuth() {
+        if (fbAuthReady) return;
+        if (!window.firebase || !window.firebase.initializeApp || !window.firebase.auth) return;
+        try {
+          if (!firebase.apps || firebase.apps.length === 0) {
+            firebase.initializeApp(FIREBASE_CONFIG);
+          }
+          fbAuth = firebase.auth();
+          fbGoogleProvider = new firebase.auth.GoogleAuthProvider();
+          fbGoogleProvider.setCustomParameters({ prompt: 'select_account' });
+          fbAuthReady = true;
+
+          fbAuth.getRedirectResult().then(function (result) {
+            if (result && result.user) {
+              applyFirebaseUser(result.user, false);
+            }
+          }).catch(function (err) {
+            if (err && err.code && err.code !== 'auth/popup-closed-by-user') {
+              showToast(formatFirebaseAuthError(err));
+            }
+          });
+
+          fbAuth.onAuthStateChanged(function (fbUser) {
+            if (fbUser && fbUser.email) {
+              if (session.isGuest || (session.email || '').toLowerCase() !== fbUser.email.toLowerCase() || (fbUser.photoURL && !session.avatarUrl)) {
+                applyFirebaseUser(fbUser, true);
+              }
+            }
+          });
+        } catch (err) {
+          fbAuth = null;
+          fbGoogleProvider = null;
+        }
+      }
+
+      function formatFirebaseAuthError(err) {
+        var code = (err && err.code) || '';
+        if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+          return currentLang === 'en' ? 'Google sign-in was cancelled.' : 'Login Google dibatalkan.';
+        }
+        if (code === 'auth/unauthorized-domain') {
+          var host = window.location.hostname || 'domain ini';
+          return currentLang === 'en'
+            ? 'Domain "' + host + '" is not authorized in Firebase Authentication Settings.'
+            : 'Domain "' + host + '" belum terdaftar di Authorized domains Firebase Authentication.';
+        }
+        if (code === 'auth/operation-not-allowed') {
+          return currentLang === 'en'
+            ? 'Google Sign-In is not enabled in Firebase Authentication.'
+            : 'Login Google belum diaktifkan di Firebase Authentication.';
+        }
+        if (code === 'auth/network-request-failed') {
+          return currentLang === 'en'
+            ? 'Network error — check your internet connection and try again.'
+            : 'Koneksi gagal — periksa internet lalu coba lagi.';
+        }
+        return (currentLang === 'en' ? 'Google sign-in failed: ' : 'Login Google gagal: ') + ((err && err.message) || code || 'Unknown error');
+      }
+
+      function triggerGoogleSignIn(btnEl) {
+        initFirebaseAuth();
+        if (!fbAuth || !fbGoogleProvider) {
+          showAuthError(currentLang === 'en'
+            ? 'Google Sign-In SDK failed to load. Check your internet connection or ad blocker and refresh.'
+            : 'SDK Google Sign-In gagal dimuat. Periksa koneksi internet atau ad blocker lalu muat ulang.');
+          return;
+        }
+        var box = document.getElementById('authErrorBox');
+        if (box) box.classList.add('hidden');
+
+        var origHtml = btnEl ? btnEl.innerHTML : '';
+        if (btnEl) {
+          btnEl.disabled = true;
+          btnEl.style.opacity = '0.7';
+        }
+        var restoreBtn = function () {
+          if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.style.opacity = '';
+            if (origHtml) btnEl.innerHTML = origHtml;
+          }
+        };
+
+        fbAuth.signInWithPopup(fbGoogleProvider).then(function (result) {
+          restoreBtn();
+          if (result && result.user) {
+            applyFirebaseUser(result.user, false);
+          }
+        }).catch(function (err) {
+          var code = (err && err.code) || '';
+          if (code === 'auth/popup-blocked') {
+            fbAuth.signInWithRedirect(fbGoogleProvider).catch(function (rErr) {
+              restoreBtn();
+              showAuthError(formatFirebaseAuthError(rErr));
+            });
+            return;
+          }
+          restoreBtn();
+          if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+            showToast(formatFirebaseAuthError(err));
+          } else {
+            showAuthError(formatFirebaseAuthError(err));
+          }
+        });
+      }
+
+      function loginWithGoogleEmail(rawEmail, displayName, photoUrl, silent) {
         var email = String(rawEmail || '').trim().toLowerCase();
         if (!email || email.indexOf('@') === -1) {
-          showAuthError('Masukkan alamat email Google yang valid!');
+          showAuthError(currentLang === 'en' ? 'Please enter a valid Google email address.' : 'Masukkan alamat email Google yang valid!');
           return;
         }
         var accounts = getAccounts();
@@ -4840,6 +4966,7 @@
           accounts[email] = {
             email: email,
             username: fallbackName,
+            avatarUrl: photoUrl || null,
             provider: 'google',
             passwordHash: null,
             coins: 50,
@@ -4858,12 +4985,19 @@
             unlockedOthers: []
           };
           saveAccounts(accounts);
+        } else if (photoUrl && accounts[email].avatarUrl !== photoUrl) {
+          accounts[email].avatarUrl = photoUrl;
+          saveAccounts(accounts);
         }
         applyAccountRecord(accounts[email], true);
-        closeAuthModal();
-        showToast(session.isAdmin
-          ? '🛠️ Login Google berhasil — Mode ADMIN / DEVELOPER aktif!'
-          : '✅ Login Google berhasil sebagai ' + session.username + '!');
+        if (!silent) {
+          closeAuthModal();
+          showToast(session.isAdmin
+            ? '🛠️ Login Google berhasil — Mode ADMIN / DEVELOPER aktif!'
+            : (currentLang === 'en'
+              ? '✅ Signed in with Google as ' + session.username + '!'
+              : '✅ Login Google berhasil sebagai ' + session.username + '!'));
+        }
       }
 
       function startOnlineCounter() {
@@ -6581,10 +6715,18 @@
         /* Auth & Guest Controls */
         document.getElementById('btnLobbyLogin').onclick = function () { openAuthModal('login'); };
         document.getElementById('btnLobbyLogout').onclick = function () {
+          if (fbAuth && fbAuth.currentUser) {
+            fbAuth.signOut().catch(function () {});
+          }
           enterGuestSession(true);
-          showToast('Keluar ke mode Guest (' + session.username + ').');
+          showToast(currentLang === 'en'
+            ? 'Signed out to Guest mode (' + session.username + ').'
+            : 'Keluar ke mode Guest (' + session.username + ').');
         };
         document.getElementById('btnLogoutProfile').onclick = function () {
+          if (fbAuth && fbAuth.currentUser) {
+            fbAuth.signOut().catch(function () {});
+          }
           enterGuestSession(true);
           switchTab('beranda');
           openAuthModal('login');
@@ -6598,8 +6740,8 @@
         document.getElementById('btnBackToLoginFromReg').onclick = function () { setAuthView('login'); };
         document.getElementById('btnBackToLoginFromForgot').onclick = function () { setAuthView('login'); };
         document.getElementById('btnBackToLoginFromGoogle').onclick = function () { setAuthView('login'); };
-        document.getElementById('btnAuthGoogleLogin').onclick = function () { setAuthView('google'); };
-        document.getElementById('btnAuthGoogleRegister').onclick = function () { setAuthView('google'); };
+        document.getElementById('btnAuthGoogleLogin').onclick = function () { triggerGoogleSignIn(this); };
+        document.getElementById('btnAuthGoogleRegister').onclick = function () { triggerGoogleSignIn(this); };
 
         document.querySelectorAll('[data-toggle-pw]').forEach(function (btn) {
           btn.onclick = function () {
@@ -6688,11 +6830,11 @@
 
         document.querySelectorAll('[data-google-pick]').forEach(function (btn) {
           btn.onclick = function () {
-            loginWithGoogleEmail(btn.getAttribute('data-google-pick'), btn.getAttribute('data-google-name'));
+            triggerGoogleSignIn(btn);
           };
         });
         document.getElementById('btnGoogleCustomSubmit').onclick = function () {
-          loginWithGoogleEmail(document.getElementById('googleCustomEmail').value, '');
+          triggerGoogleSignIn(this);
         };
         document.getElementById('btnPlayAsGuest').onclick = function () {
           if (!session.isGuest) enterGuestSession(true);
@@ -6891,6 +7033,7 @@
           bindEvents();
           applyLanguage(currentLang);
           startOnlineCounter();
+          initFirebaseAuth();
           showScreen('lobby');
         } catch (err) {
           var b = document.getElementById('errorBanner');
@@ -6903,13 +7046,6 @@
 
       if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', bootstrap);
-      } else {
-        bootstrap();
-      }
-    })();
-  </script>
-</body>
-</html>ded', bootstrap);
       } else {
         bootstrap();
       }
